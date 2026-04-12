@@ -1,0 +1,216 @@
+openapi: 3.0.3
+info:
+  title: LocalScript API
+  description: AI-агент для генерации Lua-кода на базе локальной LLM (Ollama). Без внешних AI-сервисов.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+
+paths:
+  /generate:
+    post:
+      summary: Сгенерировать Lua-код по тексту задачи
+      operationId: generate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                  description: Текст задачи на естественном языке (русский или английский)
+                context:
+                  type: object
+                  nullable: true
+                  description: |
+                    JSON-контекст workflow. Содержит структуру wf.vars и wf.initVariables,
+                    чтобы агент мог выводить точные пути к переменным.
+                    Если не передан — агент попытается вывести структуру из текста запроса.
+                  properties:
+                    wf:
+                      type: object
+                      properties:
+                        vars:
+                          type: object
+                          description: Переменные workflow (wf.vars.*)
+                          additionalProperties: true
+                        initVariables:
+                          type: object
+                          description: Входные переменные схемы (wf.initVariables.*)
+                          additionalProperties: true
+            examples:
+              simple_array:
+                summary: Получить последний элемент списка
+                value:
+                  prompt: "Из полученного списка email получи последний."
+                  context:
+                    wf:
+                      vars:
+                        emails: ["user1@example.com", "user2@example.com"]
+              counter:
+                summary: Счётчик попыток
+                value:
+                  prompt: "Увеличивай значение переменной try_count_n на каждой итерации"
+                  context:
+                    wf:
+                      vars:
+                        try_count_n: 3
+              no_context:
+                summary: Без контекста (агент выводит структуру сам)
+                value:
+                  prompt: "Функция factorial(n) для n >= 0"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+                    description: Сгенерированный Lua-код в формате lua{...}lua
+                  explanation:
+                    type: string
+                    nullable: true
+                    description: Краткое описание кода на русском языке
+                  confidence:
+                    type: number
+                    format: float
+                    nullable: true
+                    description: Уверенность системы в результате (0.0–1.0)
+                  source:
+                    type: string
+                    nullable: true
+                    description: Источник кода — pattern | rag_template | generated | generated+inferred
+                  meta:
+                    type: object
+                    nullable: true
+                    description: Метаданные выполнения пайплайна
+                    properties:
+                      llm_calls:
+                        type: integer
+                        description: Количество вызовов LLM
+                      pattern:
+                        type: string
+                        nullable: true
+                        description: Имя сработавшего паттерна (если source=pattern)
+              examples:
+                pattern_hit:
+                  summary: Паттерн (0 LLM-вызовов)
+                  value:
+                    code: "lua{return wf.vars.emails[#wf.vars.emails]}lua"
+                    explanation: "Возвращает последний элемент из списка email-адресов."
+                    confidence: 1.0
+                    source: "pattern"
+                    meta:
+                      llm_calls: 0
+                      pattern: "last_element"
+                generated:
+                  summary: LLM-генерация
+                  value:
+                    code: "lua{function factorial(n)\n  if n <= 1 then return 1 end\n  return n * factorial(n - 1)\nend\nreturn factorial(5)}lua"
+                    explanation: "Рекурсивная функция вычисления факториала."
+                    confidence: 0.85
+                    source: "generated"
+                    meta:
+                      llm_calls: 3
+
+  /chat:
+    post:
+      summary: Многооборотный диалог с уточняющими вопросами
+      operationId: chat
+      description: |
+        Поддерживает многооборотный диалог. При низкой уверенности агент задаёт
+        уточняющий вопрос на русском языке вместо немедленной генерации кода.
+        Клиент передаёт полную историю диалога в поле history на каждом шаге.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                  description: Текущее сообщение пользователя
+                context:
+                  type: object
+                  nullable: true
+                  description: JSON-контекст workflow (аналогично /generate)
+                session_id:
+                  type: string
+                  nullable: true
+                  description: Идентификатор сессии (генерируется автоматически при отсутствии)
+                history:
+                  type: array
+                  nullable: true
+                  description: История диалога — передавать полностью на каждом шаге
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+            example:
+              prompt: "Обработай данные"
+              session_id: "session-abc123"
+      responses:
+        "200":
+          description: OK — либо код, либо уточняющий вопрос
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_id:
+                    type: string
+                  code:
+                    type: string
+                    nullable: true
+                    description: Lua-код (null если запрошено уточнение)
+                  clarification:
+                    type: string
+                    nullable: true
+                    description: Уточняющий вопрос на русском (null если код сгенерирован)
+                  explanation:
+                    type: string
+                    nullable: true
+                  confidence:
+                    type: number
+                    nullable: true
+                  source:
+                    type: string
+                    nullable: true
+                  meta:
+                    type: object
+                    nullable: true
+
+  /health:
+    get:
+      summary: Проверка состояния сервиса
+      operationId: health
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, degraded]
+                  ollama:
+                    type: object
+                  knowledge_base:
+                    type: object

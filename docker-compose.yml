@@ -1,0 +1,92 @@
+services:
+
+  # ── Ollama ────────────────────────────────────────────────────────────────────
+  ollama:
+    image: ollama/ollama:0.20.5
+    container_name: localscript-ollama
+    entrypoint: ["/bin/sh", "-c", "/bin/ollama serve 2>&1 | grep --line-buffered -v '\\[GIN\\]'"]
+    networks:
+      - localscript
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+      start_period: 10s
+
+  # ── Model puller ──────────────────────────────────────────────────────────────
+  # Pulls qwen3.5:9b into the shared volume once, then exits.
+  # app depends on this service completing successfully before starting.
+  model-puller:
+    build:
+      context: .
+      dockerfile: Dockerfile.puller
+    container_name: localscript-model-puller
+    networks:
+      - localscript
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=qwen3.5:9b
+    entrypoint: ["/bin/sh", "/pull-model.sh"]
+    volumes:
+      - ./scripts/pull-model.sh:/pull-model.sh:ro
+      - ollama_models:/root/.ollama
+    restart: on-failure
+
+  # ── Application ───────────────────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: localscript-app
+    networks:
+      - localscript
+    depends_on:
+      ollama:
+        condition: service_healthy
+      model-puller:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=qwen3.5:9b
+      - CHROMA_PATH=/data/chroma
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - chroma_data:/data/chroma
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+networks:
+  localscript:
+    driver: bridge
+
+volumes:
+  ollama_models:
+    driver: local
+  chroma_data:
+    driver: local
