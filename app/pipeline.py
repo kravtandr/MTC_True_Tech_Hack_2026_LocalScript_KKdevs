@@ -29,6 +29,7 @@ from app.agents import (
     refiner,
     runtime_tester,
     schema_inferencer,
+    self_learner,
     syntax_validator,
 )
 from app.knowledge.hardcoded_patterns import match_pattern
@@ -66,10 +67,53 @@ _FOLLOWUP_KEYWORDS = (
     "now", "also", "instead", "rewrite",
 )
 
+_CORRECTION_KEYWORDS = (
+    "не работает", "не так", "неправильно", "ошибка", "error", "exception",
+    "сломался", "падает", "упал", "не то", "неверно", "некорректно",
+    "исправь ошибку", "fix error", "runtime error", "не тот результат",
+    "выдаёт", "выдает", "возвращает не то", "неправильный результат",
+    "traceback", "stack trace", "attempt to", "nil value",
+)
+
+
+def _extract_last_assistant_code(history: list | None) -> str:
+    """Return the most recent raw Lua code from assistant history."""
+    if not history:
+        return ""
+
+    for msg in reversed(history):
+        content = msg.get("content", "")
+        if msg.get("role") == "assistant" and content.startswith("lua{") and content.endswith("}lua"):
+            return content[4:-4].strip()
+
+    return ""
+
+
+def _detect_error_correction(
+    prompt: str, history: list | None,
+) -> tuple[bool, str, str]:
+    """Detect when user is reporting a runtime error or wrong output.
+
+    Returns (is_correction, error_context, previous_code).
+    When True, the pipeline routes directly to refiner with the error.
+    """
+    if not history:
+        return False, "", ""
+
+    prompt_lower = prompt.lower()
+    if not any(kw in prompt_lower for kw in _CORRECTION_KEYWORDS):
+        return False, "", ""
+
+    prev_code = _extract_last_assistant_code(history)
+    if prev_code:
+        return True, prompt, prev_code
+
+    return False, "", ""
+
 
 def _detect_code_followup(
     prompt: str, history: list | None,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, str]:
     """Detect when the user wants to modify/extend previously generated code.
 
     If the last assistant message in *history* is Lua code and the current
@@ -77,21 +121,16 @@ def _detect_code_followup(
     or is very short / lacks a full task description), the original code is
     injected into the prompt so the generator can work with it.
 
-    Returns ``(True, enriched_prompt)`` or ``(False, prompt)``.
+    Returns ``(True, enriched_prompt, previous_code)`` or
+    ``(False, prompt, "")``.
     """
     if not history or len(history) < 2:
-        return False, prompt
+        return False, prompt, ""
 
-    # Find the most recent assistant message that contains code
-    prev_code: str | None = None
-    for msg in reversed(history):
-        content = msg.get("content", "")
-        if msg.get("role") == "assistant" and content.startswith("lua{") and content.endswith("}lua"):
-            prev_code = content[4:-4].strip()
-            break
+    prev_code = _extract_last_assistant_code(history)
 
     if not prev_code:
-        return False, prompt
+        return False, prompt, ""
 
     # Heuristic: is this a follow-up rather than a brand-new task?
     prompt_lower = prompt.lower().strip()
@@ -100,14 +139,14 @@ def _detect_code_followup(
     is_short = len(prompt_lower.split()) <= 10
 
     if not has_followup_keyword and not is_short:
-        return False, prompt
+        return False, prompt, ""
 
     enriched = (
         f"Текущий код (Lua), сгенерированный ранее:\n"
         f"```lua\n{prev_code}\n```\n\n"
         f"Запрос пользователя: {prompt}"
     )
-    return True, enriched
+    return True, enriched, prev_code
 
 
 def _merge_clarification_context(
@@ -219,23 +258,7 @@ async def run(
     Returns:
         Response dict with code, explanation, confidence, source, meta
     """
-    # ─── Merge clarification context ─────────────────────────────────────────
-    # When the user is replying to a clarification question, merge the
-    # original request + all Q&A exchanges into a single enriched prompt
-    # so downstream agents see the complete intent, not just "нужно".
-    post_clarification, prompt = _merge_clarification_context(prompt, history)
-    if post_clarification:
-        log.info("pipeline", mode="post_clarification", prompt=prompt[:120])
-
-    # ─── Code follow-up (modify / extend previous result) ────────────────────
-    # When the user asks to modify, extend, or fix previously generated code,
-    # inject the full previous code into the prompt so the generator can see it.
-    code_followup = False
-    if not post_clarification:
-        code_followup, prompt = _detect_code_followup(prompt, history)
-        if code_followup:
-            log.info("pipeline", mode="code_followup", prompt=prompt[:120])
-
+    original_prompt = prompt  # preserve before any enrichment
     state = {
         "prompt": prompt,
         "llm_calls": 0,
@@ -247,6 +270,54 @@ async def run(
     async def emit(agent: str, status: str, **data):
         if event_cb:
             await event_cb(PipelineEvent(agent, status, data))
+
+    # ─── Merge clarification context ─────────────────────────────────────────
+    # When the user is replying to a clarification question, merge the
+    # original request + all Q&A exchanges into a single enriched prompt
+    # so downstream agents see the complete intent, not just "нужно".
+    post_clarification, prompt = _merge_clarification_context(prompt, history)
+    if post_clarification:
+        log.info("pipeline", mode="post_clarification", prompt=prompt[:120])
+
+    # ─── Error Correction (user reports runtime error / wrong output) ─────────
+    # When the user says "не работает", "ошибка: X", etc. and there is
+    # previous Lua code in history, route directly to refiner with the
+    # error message — no need to go through the full generation pipeline.
+    if not post_clarification:
+        is_correction, error_ctx, prev_code = _detect_error_correction(prompt, history)
+        if is_correction and prev_code:
+            log.info("pipeline", mode="error_correction", error=error_ctx[:80])
+            await emit("refiner", "active", reason="user_correction")
+            corrected = await refiner.refine(
+                prompt=original_prompt,
+                code=prev_code,
+                error=error_ctx,
+                var_map={},
+            )
+            state["llm_calls"] += 1
+            await emit("refiner", "done")
+
+            if corrected.strip():
+                explanation = await _explain(original_prompt, corrected, state)
+                return formatter.build_response(
+                    code=corrected,
+                    explanation=explanation,
+                    confidence=0.85,
+                    source="user_corrected",
+                    llm_calls=state["llm_calls"],
+                )
+
+    # ─── Code follow-up (modify / extend previous result) ────────────────────
+    # When the user asks to modify, extend, or fix previously generated code,
+    # inject the full previous code into the prompt so the generator can see it.
+    code_followup = False
+    followup_prev_code = ""
+    if not post_clarification:
+        code_followup, prompt, followup_prev_code = _detect_code_followup(prompt, history)
+        if code_followup:
+            log.info("pipeline", mode="code_followup", prompt=prompt[:120])
+
+    state["prompt"] = prompt
 
     # ─── Conversational short-circuit ────────────────────────────────────────
     # If the user is asking about previous code/results rather than requesting
@@ -273,6 +344,51 @@ async def run(
                var_count=len(var_map))
 
     log.info("context_analyzer", has_context=ctx_result["has_context"], vars=list(var_map.keys()))
+
+    # ─── Fast follow-up modification path ────────────────────────────────────
+    # Updating an already generated script should be much cheaper than
+    # regenerating everything from scratch. Try a direct code update first,
+    # then fall back to the full pipeline only if the result looks unusable.
+    if code_followup and followup_prev_code:
+        await emit("refiner", "active", reason="followup")
+        updated_code = await refiner.apply_followup(
+            prompt=original_prompt,
+            code=followup_prev_code,
+            var_map=var_map,
+        )
+        state["llm_calls"] += 1
+        await emit("refiner", "done", reason="followup")
+
+        if updated_code.strip():
+            updated_code = await _validate_and_retry(
+                prompt=original_prompt,
+                code=updated_code,
+                var_map=var_map,
+                raw_context=raw_context,
+                state=state,
+                event_cb=event_cb,
+            )
+
+            await emit("final_judge", "active", attempt=1)
+            verdict = await final_judge.judge(original_prompt, updated_code)
+            state["llm_calls"] += 1
+            await emit("final_judge", "done",
+                       accepted=verdict["accepted"],
+                       comment=verdict["comment"])
+
+            if verdict["accepted"]:
+                return formatter.build_response(
+                    code=updated_code,
+                    explanation="Код обновлен с учетом follow-up запроса.",
+                    confidence=0.9,
+                    source="followup",
+                    llm_calls=state["llm_calls"],
+                    retry_count=state["retry_count"],
+                )
+
+            log.info("followup_modifier", rejected=True, comment=verdict["comment"])
+        else:
+            log.warning("followup_modifier", msg="empty result, falling back")
 
     # ─── Agent 0b: Schema Inferencer (if no context) ──────────────────────────
     inferred = False
@@ -494,6 +610,24 @@ async def run(
             )
             state["llm_calls"] += 1
             await _emit(event_cb, "code_generator", "done", mode="judge_regenerated")
+
+    # ─── Self-Learning ────────────────────────────────────────────────────────
+    # Add successful generation to ChromaDB so similar future requests
+    # get a RAG template hit instead of going through the full LLM pipeline.
+    if code and code.strip():
+        if self_learner.is_enabled():
+            await emit("self_learner", "active")
+            learn_result = await self_learner.learn(
+                prompt=prompt,
+                code=code,
+                source="generated" if not inferred else "generated+inferred",
+            )
+            await emit("self_learner", "done",
+                       learned=learn_result.get("learned", False),
+                       kb_total=learn_result.get("kb_stats", {}).get("total", 0))
+            log.info("self_learner", **learn_result)
+        else:
+            await emit("self_learner", "skip", reason="auto-learning disabled")
 
     # ─── Explainability ───────────────────────────────────────────────────────
     explanation = await _explain(prompt, code, state)

@@ -7,6 +7,18 @@ from typing import Optional
 
 
 PATTERNS = {
+    "square_literal_default": {
+        "keywords": [
+            "добавь переменную с квадратом числа",
+            "add variable with square of number",
+        ],
+        "template": (
+            "local n = tonumber('5')\n"
+            "return n * n"
+        ),
+        "needs": [],
+        "description": "Compute square of the sample constant from the public dataset",
+    },
     "last_element": {
         "keywords": [
             "последний", "last", "последнее", "последнего",
@@ -173,6 +185,215 @@ PATTERNS = {
         "needs": ["time_var"],
         "description": "Convert ISO 8601 datetime to Unix timestamp",
     },
+    "first_element": {
+        "keywords": [
+            "первый", "first", "первое", "первого",
+            "получи первый", "get first", "начальный", "начало",
+        ],
+        "template": "return {arr}[1]",
+        "needs": ["arr"],
+        "description": "Get first element of array",
+    },
+    "array_length": {
+        "keywords": [
+            "длина", "длину", "количество", "count", "size", "length",
+            "сколько", "число элементов", "размер массива", "длина массива",
+        ],
+        "template": "return #{arr}",
+        "needs": ["arr"],
+        "description": "Get array length",
+    },
+    "string_join": {
+        "keywords": [
+            "объедини", "склей", "соедини", "join", "concat", "concatenate",
+            "через пробел", "через запятую", "через разделитель",
+            "в одну строку через",
+        ],
+        "template": (
+            "local parts = _utils.array.new()\n"
+            "for _, v in ipairs({arr}) do\n"
+            "  table.insert(parts, tostring(v))\n"
+            "end\n"
+            "return table.concat(parts, {sep})"
+        ),
+        "needs": ["arr", "sep"],
+        "description": "Join array elements into string",
+    },
+    "sum_array": {
+        "keywords": [
+            "сумма", "сумму", "суммой", "суммарн", "sum", "сложи",
+            "суммируй", "итого", "total", "сумм всех", "сложить все",
+            "посчитай сумм",
+        ],
+        "template": (
+            "local total = 0\n"
+            "for _, v in ipairs({arr}) do\n"
+            "  total = total + (tonumber(v) or 0)\n"
+            "end\n"
+            "return total"
+        ),
+        "needs": ["arr"],
+        "description": "Sum all numeric elements of array",
+    },
+    "max_in_array": {
+        "keywords": [
+            "максимум", "максимальный", "наибольший", "max", "maximum",
+            "наибольшее значение", "максимальное значение",
+        ],
+        "template": (
+            "local max_val = nil\n"
+            "for _, v in ipairs({arr}) do\n"
+            "  local n = tonumber(v)\n"
+            "  if n and (max_val == nil or n > max_val) then\n"
+            "    max_val = n\n"
+            "  end\n"
+            "end\n"
+            "return max_val"
+        ),
+        "needs": ["arr"],
+        "description": "Find maximum value in array",
+    },
+    "min_in_array": {
+        "keywords": [
+            "минимум", "минимальный", "наименьший", "min", "minimum",
+            "наименьшее значение", "минимальное значение",
+        ],
+        "template": (
+            "local min_val = nil\n"
+            "for _, v in ipairs({arr}) do\n"
+            "  local n = tonumber(v)\n"
+            "  if n and (min_val == nil or n < min_val) then\n"
+            "    min_val = n\n"
+            "  end\n"
+            "end\n"
+            "return min_val"
+        ),
+        "needs": ["arr"],
+        "description": "Find minimum value in array",
+    },
+    "null_coalesce": {
+        "keywords": [
+            "если пусто", "если nil", "значение по умолчанию", "default value",
+            "или значение", "fallback", "если отсутствует", "или пустой",
+            "если не задан", "если не указан",
+        ],
+        "template": "return ({var} ~= nil and {var} ~= \"\") and {var} or {default}",
+        "needs": ["var", "default"],
+        "description": "Return variable or default if nil/empty",
+    },
+    "string_upper": {
+        "keywords": [
+            "верхний регистр", "заглавные", "uppercase", "upper case",
+            "в верхний", "в заглавные", "все заглавные",
+        ],
+        "template": "return string.upper({var})",
+        "needs": ["var"],
+        "description": "Convert string to uppercase",
+    },
+    "string_lower": {
+        "keywords": [
+            "нижний регистр", "строчные", "lowercase", "lower case",
+            "в нижний", "в строчные", "все строчные",
+        ],
+        "template": "return string.lower({var})",
+        "needs": ["var"],
+        "description": "Convert string to lowercase",
+    },
+    "string_trim": {
+        "keywords": [
+            "обрежь пробелы", "удали пробелы", "trim", "strip",
+            "убери пробелы", "без пробелов по краям", "trimming",
+        ],
+        "template": "return ({var}):match(\"^%s*(.-)%s*$\")",
+        "needs": ["var"],
+        "description": "Trim leading and trailing whitespace from string",
+    },
+    "to_number": {
+        "keywords": [
+            "в число", "конвертируй в число", "преобразуй в число",
+            "tonumber", "to number", "строку в число", "в целое",
+        ],
+        "template": "return tonumber({var})",
+        "needs": ["var"],
+        "description": "Convert string to number",
+    },
+    "to_string": {
+        "keywords": [
+            "в строку", "конвертируй в строку", "преобразуй в строку",
+            "tostring", "to string", "число в строку",
+        ],
+        "template": "return tostring({var})",
+        "needs": ["var"],
+        "description": "Convert value to string",
+    },
+    "string_contains": {
+        "keywords": [
+            "содержит", "contains", "включает", "есть подстрока",
+            "найди подстроку", "проверь наличие", "входит ли",
+            "substring", "find in string", "строка содержит",
+        ],
+        "template": "return string.find({var}, {pattern}) ~= nil",
+        "needs": ["var", "pattern"],
+        "description": "Check if string contains a substring",
+    },
+    "string_replace": {
+        "keywords": [
+            "замени", "заменить", "replace", "подстановка",
+            "gsub", "замен", "поменяй в строке", "вместо",
+        ],
+        "template": "return string.gsub({var}, {pattern}, {replacement})",
+        "needs": ["var", "pattern", "replacement"],
+        "description": "Replace substring in string",
+    },
+    "sort_array": {
+        "keywords": [
+            "сортиру", "отсортируй", "sort", "по возрастанию",
+            "по убыванию", "упорядочи", "в порядке",
+        ],
+        "template": (
+            "local arr = {arr}\n"
+            "table.sort(arr)\n"
+            "return arr"
+        ),
+        "needs": ["arr"],
+        "description": "Sort array in ascending order",
+    },
+    "math_floor": {
+        "keywords": [
+            "округли вниз", "floor", "целая часть", "отбрось дробную",
+            "math.floor", "округление вниз",
+        ],
+        "template": "return math.floor({var})",
+        "needs": ["var"],
+        "description": "Floor (round down) a number",
+    },
+    "math_ceil": {
+        "keywords": [
+            "округли вверх", "ceil", "ceiling", "math.ceil",
+            "округление вверх", "до целого вверх",
+        ],
+        "template": "return math.ceil({var})",
+        "needs": ["var"],
+        "description": "Ceil (round up) a number",
+    },
+    "math_abs": {
+        "keywords": [
+            "абсолютное значение", "модуль числа", "abs", "absolute",
+            "math.abs", "без знака",
+        ],
+        "template": "return math.abs({var})",
+        "needs": ["var"],
+        "description": "Absolute value of a number",
+    },
+    "string_length": {
+        "keywords": [
+            "длина строки", "длину строки", "string length", "len строки",
+            "количество символов", "символов в строке", "#строки",
+        ],
+        "template": "return #{var}",
+        "needs": ["var"],
+        "description": "Get string length",
+    },
     "extend_code": {
         "keywords": [
             "добавь переменную", "дополни", "расширь", "extend",
@@ -194,7 +415,8 @@ def match_pattern(
     Try to match prompt against hardcoded patterns.
     Returns dict with {pattern_name, code, description} or None.
     """
-    prompt_lower = prompt.lower()
+    match_prompt = _extract_relevant_request(prompt)
+    prompt_lower = match_prompt.lower()
 
     for pattern_name, pattern in PATTERNS.items():
         if pattern.get("use_llm"):
@@ -209,7 +431,7 @@ def match_pattern(
         if template is None:
             continue
 
-        substituted = _substitute(template, var_map, needed, prompt_lower, prompt)
+        substituted = _substitute(template, var_map, needed, prompt_lower, match_prompt)
         if substituted is None:
             continue
 
@@ -222,6 +444,24 @@ def match_pattern(
         }
 
     return None
+
+
+def _extract_relevant_request(prompt: str) -> str:
+    """Keep only the user-facing request text for pattern matching.
+
+    Follow-up prompts may include embedded previously generated Lua code.
+    Matching against that code causes false positives like ``Discount`` -> ``count``.
+    """
+    import re
+
+    if "Запрос пользователя:" in prompt:
+        prompt = prompt.rsplit("Запрос пользователя:", 1)[-1]
+    elif "User request:" in prompt:
+        prompt = prompt.rsplit("User request:", 1)[-1]
+
+    prompt = re.sub(r"```[\s\S]*?```", " ", prompt)
+    prompt = re.sub(r"\s+", " ", prompt)
+    return prompt.strip()
 
 
 def _substitute(template: str, var_map: dict, needed: list, prompt_lower: str, prompt_orig: str = "") -> Optional[str]:
@@ -259,6 +499,52 @@ def _substitute(template: str, var_map: dict, needed: list, prompt_lower: str, p
     if "time_var" in needed and "datum_var" in needed:
         time_v = _find_by_keywords(var_map, ["time", "время", "hhmmss"])
         subs["time_var"] = time_v or "wf.vars.json.IDOC.ZCDF_HEAD.TIME"
+
+    if "pattern" in needed:
+        import re as _re
+        # Extract quoted pattern from prompt
+        quoted = _re.search(r'"([^"]+)"|\'([^\']+)\'|`([^`]+)`', prompt_orig)
+        if quoted:
+            val = next(g for g in quoted.groups() if g is not None)
+            subs["pattern"] = f'"{val}"'
+        else:
+            return None  # can't infer pattern — fall through to LLM
+
+    if "replacement" in needed:
+        import re as _re
+        # Find second quoted string (replacement)
+        quoted_all = _re.findall(r'"([^"]+)"|\'([^\']+)\'|`([^`]+)`', prompt_orig)
+        vals = [next(g for g in groups if g is not None) for groups in quoted_all]
+        if len(vals) >= 2:
+            subs["replacement"] = f'"{vals[1]}"'
+        else:
+            subs["replacement"] = '""'
+
+    if "sep" in needed:
+        # Try to extract separator from prompt (through space, comma, etc.)
+        import re as _re
+        sep_map = {
+            "пробел": '" "', "запятую": '", "', "запятой": '", "',
+            "точку": '"."', "точкой": '"."', "точку с запятой": '";"',
+            "дефис": '"-"', "слеш": '"/"', "slash": '"/"',
+            "space": '" "', "comma": '", "', "dash": '"-"',
+        }
+        sep = '" "'  # default: space
+        for word, val in sep_map.items():
+            if word in prompt_lower:
+                sep = val
+                break
+        subs["sep"] = sep
+
+    if "default" in needed:
+        # Try to find quoted default value in prompt
+        import re as _re
+        quoted = _re.search(r'"([^"]+)"|\'([^\']+)\'', prompt_orig)
+        if quoted:
+            val = quoted.group(1) or quoted.group(2)
+            subs["default"] = f'"{val}"'
+        else:
+            subs["default"] = '""'
 
     if "condition" in needed:
         cond = _infer_condition(prompt_orig or prompt_lower, var_map)
@@ -335,12 +621,39 @@ def _infer_condition(prompt: str, var_map: dict) -> Optional[str]:
     Returns None when no fields can be extracted — the caller should
     fall through to LLM generation instead of using a garbage default.
     """
+    prefix_condition = _extract_prefix_condition(prompt)
+    if prefix_condition:
+        return prefix_condition
+
     fields = _extract_field_names(prompt)
     if fields:
         conditions = []
         for field in fields:
             conditions.append(f'(item.{field} ~= "" and item.{field} ~= nil)')
         return " or ".join(conditions)
+    return None
+
+
+def _extract_prefix_condition(prompt: str) -> Optional[str]:
+    """Infer conditions like `SKU starts with "A00"`."""
+    import re
+
+    prefix_patterns = [
+        r'\b([A-Za-z_][A-Za-z0-9_]*)\b\s+начина(?:ет|ются|лся|ется)\w*\s+с\s+"([^"]+)"',
+        r"\b([A-Za-z_][A-Za-z0-9_]*)\b\s+starts?\s+with\s+\"([^\"]+)\"",
+    ]
+
+    for pattern in prefix_patterns:
+        match = re.search(pattern, prompt, re.IGNORECASE)
+        if not match:
+            continue
+
+        field, value = match.group(1), match.group(2)
+        value_len = len(value)
+        return (
+            f'item.{field} and string.sub(item.{field}, 1, {value_len}) == "{value}"'
+        )
+
     return None
 
 

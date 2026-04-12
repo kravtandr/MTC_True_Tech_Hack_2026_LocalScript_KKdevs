@@ -54,18 +54,30 @@ async def judge(prompt: str, code: str) -> dict:
         think=False,
     )
 
-    result = _parse(raw)
+    result = _parse(raw, prompt=prompt, code=code)
     log.info("final_judge",
              accepted=result["accepted"],
              comment=result["comment"] or "ok")
     return result
 
 
-def _parse(raw: str) -> dict:
+def _parse(raw: str, prompt: str = "", code: str = "") -> dict:
     import json
     import re
 
-    matches = re.findall(r"\{[\s\S]*?\}", raw)
+    cleaned = _strip_fences(raw)
+
+    try:
+        data = json.loads(cleaned)
+        if isinstance(data, dict) and "accepted" in data:
+            return {
+                "accepted": bool(data["accepted"]),
+                "comment": data.get("comment", ""),
+            }
+    except (json.JSONDecodeError, ValueError, TypeError):
+        pass
+
+    matches = re.findall(r"\{[\s\S]*?\}", cleaned)
     for match in matches:
         try:
             data = json.loads(match)
@@ -77,5 +89,110 @@ def _parse(raw: str) -> dict:
         except (json.JSONDecodeError, ValueError):
             continue
 
-    # Fallback: accept to avoid infinite loops
+    accepted = _extract_bool(cleaned, "accepted")
+    if accepted is not None:
+        return {
+            "accepted": accepted,
+            "comment": _extract_string(cleaned, "comment"),
+        }
+
+    return _fallback_verdict(prompt, code)
+
+
+def _strip_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        first_newline = cleaned.find("\n")
+        if first_newline != -1:
+            cleaned = cleaned[first_newline + 1:]
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3]
+    return cleaned.strip()
+
+
+def _extract_bool(raw: str, field: str) -> bool | None:
+    import re
+
+    match = re.search(rf'"?{field}"?\s*[:=]\s*(true|false)', raw, re.IGNORECASE)
+    if not match:
+        return None
+    return match.group(1).lower() == "true"
+
+
+def _extract_string(raw: str, field: str) -> str:
+    import re
+
+    match = re.search(rf'"?{field}"?\s*[:=]\s*"([^"]*)"', raw, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def _fallback_verdict(prompt: str, code: str) -> dict:
+    import re
+
+    stripped = code.strip()
+    if not stripped:
+        return {"accepted": False, "comment": "Generated code is empty."}
+
+    if "return" not in stripped:
+        return {
+            "accepted": False,
+            "comment": "Generated code must return a meaningful value.",
+        }
+
+    if re.search(r'__([A-Z_]+)__|\{([a-z_]{3,})\}', stripped):
+        return {
+            "accepted": False,
+            "comment": "Generated code still contains unresolved template placeholders.",
+        }
+
+    mismatch = _detect_obvious_mismatch(prompt, stripped)
+    if mismatch:
+        return {"accepted": False, "comment": mismatch}
+
     return {"accepted": True, "comment": ""}
+
+
+def _detect_obvious_mismatch(prompt: str, code: str) -> str:
+    prompt_lower = prompt.lower()
+    code_lower = code.lower()
+
+    if any(kw in prompt_lower for kw in ("последн", "get last", "last element")):
+        if "[#" not in code and "table.remove" not in code_lower:
+            return "The code does not clearly return the last element requested by the user."
+
+    if any(kw in prompt_lower for kw in ("перв", "get first", "first element")):
+        if "[1]" not in code:
+            return "The code does not clearly return the first element requested by the user."
+
+    if any(kw in prompt_lower for kw in ("отфильтр", "filter", "включи только")):
+        has_filter_shape = (
+            "_utils.array.new()" in code
+            or "table.insert" in code_lower
+            or "for " in code_lower
+        )
+        if not has_filter_shape:
+            return "The code does not look like it filters a collection as requested."
+
+    if any(kw in prompt_lower for kw in ("сумм", "sum", "итого", "total")):
+        has_sum_shape = (
+            "+" in code
+            or "total" in code_lower
+            or "sum" in code_lower
+            or "tonumber" in code_lower
+        )
+        if not has_sum_shape:
+            return "The code does not look like it computes the requested aggregate value."
+
+    if any(kw in prompt_lower for kw in ("максим", "max", "minimum", "миним")):
+        has_compare_shape = any(token in code for token in (">", "<", "math.max", "math.min"))
+        if not has_compare_shape:
+            return "The code does not look like it compares values for min/max as requested."
+
+    if any(kw in prompt_lower for kw in ("колич", "длин", "count", "length", "size")):
+        has_count_shape = "#" in code or "count" in code_lower
+        if not has_count_shape:
+            return "The code does not look like it returns the requested count/length."
+
+    return ""

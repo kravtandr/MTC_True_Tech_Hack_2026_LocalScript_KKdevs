@@ -39,21 +39,29 @@ def _get_collection():
         metadata={"hnsw:space": "cosine"},
     )
 
-    # Seed with examples if empty
-    if _collection.count() == 0:
-        _seed_examples()
+    # Upsert seed examples — adds new ones, skips already-existing IDs.
+    # This ensures new examples added to EXAMPLES are picked up on restart
+    # without wiping user-learned entries.
+    _seed_examples()
 
     return _collection
 
 
 def _seed_examples():
-    """Load 8 public examples into ChromaDB."""
+    """Upsert all EXAMPLES into ChromaDB (add new, skip existing)."""
     collection = _collection
+
+    # Fetch existing seed IDs to avoid re-embedding unchanged entries
+    existing = collection.get(ids=[ex["id"] for ex in EXAMPLES])
+    existing_ids = set(existing["ids"])
+
     ids = []
     documents = []
     metadatas = []
 
     for ex in EXAMPLES:
+        if ex["id"] in existing_ids:
+            continue  # already seeded — skip
         ids.append(ex["id"])
         # Combine prompt + tags for better semantic matching
         doc = ex["prompt"] + " " + " ".join(ex.get("tags", []))
@@ -65,7 +73,8 @@ def _seed_examples():
             "context": ex.get("context", "{}"),
         })
 
-    collection.add(ids=ids, documents=documents, metadatas=metadatas)
+    if ids:
+        collection.add(ids=ids, documents=documents, metadatas=metadatas)
 
 
 def retrieve(prompt: str, n_results: int = 2) -> list[dict]:

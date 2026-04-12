@@ -74,14 +74,26 @@ async def check_template_fit(prompt: str, code: str) -> dict:
         think=False,
     )
 
-    return _parse_fit(raw)
+    return _parse_fit(raw, prompt=prompt, code=code)
 
 
-def _parse_fit(raw: str) -> dict:
+def _parse_fit(raw: str, prompt: str = "", code: str = "") -> dict:
     import json
     import re
 
-    matches = re.findall(r"\{[\s\S]*?\}", raw)
+    cleaned = _strip_fences(raw)
+
+    try:
+        data = json.loads(cleaned)
+        if isinstance(data, dict) and "fits" in data:
+            return {
+                "fits": bool(data["fits"]),
+                "reason": data.get("reason", ""),
+            }
+    except (json.JSONDecodeError, ValueError, TypeError):
+        pass
+
+    matches = re.findall(r"\{[\s\S]*?\}", cleaned)
     for match in matches:
         try:
             data = json.loads(match)
@@ -93,8 +105,14 @@ def _parse_fit(raw: str) -> dict:
         except (json.JSONDecodeError, ValueError):
             continue
 
-    # Fallback: assume it fits if we can't parse
-    return {"fits": True, "reason": "could not parse response"}
+    fits = _extract_bool(cleaned, "fits")
+    if fits is not None:
+        return {
+            "fits": fits,
+            "reason": _extract_string(cleaned, "reason"),
+        }
+
+    return _fallback_template_fit(prompt, code)
 
 
 async def review(prompt: str, code: str, var_map: dict) -> dict:
@@ -118,15 +136,33 @@ async def review(prompt: str, code: str, var_map: dict) -> dict:
         think=False,  # structured JSON output — no thinking needed
     )
 
-    return _parse_review(raw)
+    return _parse_review(raw, prompt=prompt, code=code, var_map=var_map)
 
 
-def _parse_review(raw: str) -> dict:
+def _parse_review(raw: str, prompt: str = "", code: str = "", var_map: dict | None = None) -> dict:
     """Parse critic response."""
     import json
     import re
 
-    matches = re.findall(r"\{[\s\S]*?\}", raw)
+    cleaned = _strip_fences(raw)
+
+    try:
+        data = json.loads(cleaned)
+        if isinstance(data, dict) and "has_issues" in data:
+            has_issues = bool(data.get("has_issues", False))
+            severity = data.get("severity", "none")
+            return {
+                "has_issues": has_issues,
+                "issues": data.get("issues", []),
+                "severity": severity,
+                "needs_another_round": bool(data.get("needs_another_round", False))
+                    and has_issues
+                    and severity == "critical",
+            }
+    except (json.JSONDecodeError, ValueError, TypeError):
+        pass
+
+    matches = re.findall(r"\{[\s\S]*?\}", cleaned)
     for match in matches:
         try:
             data = json.loads(match)
@@ -144,8 +180,18 @@ def _parse_review(raw: str) -> dict:
         except (json.JSONDecodeError, ValueError):
             continue
 
-    # Fallback: no issues if parsing fails
-    return {"has_issues": False, "issues": [], "severity": "none", "needs_another_round": False}
+    has_issues = _extract_bool(cleaned, "has_issues")
+    if has_issues is not None:
+        severity = _extract_string(cleaned, "severity") or ("critical" if has_issues else "none")
+        issues = _extract_string_list(cleaned, "issues")
+        return {
+            "has_issues": has_issues,
+            "issues": issues,
+            "severity": severity,
+            "needs_another_round": has_issues and severity == "critical",
+        }
+
+    return _fallback_review(prompt, code, var_map or {})
 
 
 async def fix_with_critique(
@@ -179,3 +225,115 @@ async def fix_with_critique(
     )
 
     return _extract_code(raw)
+
+
+def _strip_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        first_newline = cleaned.find("\n")
+        if first_newline != -1:
+            cleaned = cleaned[first_newline + 1:]
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3]
+    return cleaned.strip()
+
+
+def _extract_bool(raw: str, field: str) -> bool | None:
+    import re
+
+    match = re.search(rf'"?{field}"?\s*[:=]\s*(true|false)', raw, re.IGNORECASE)
+    if not match:
+        return None
+    return match.group(1).lower() == "true"
+
+
+def _extract_string(raw: str, field: str) -> str:
+    import re
+
+    match = re.search(rf'"?{field}"?\s*[:=]\s*"([^"]*)"', raw, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def _extract_string_list(raw: str, field: str) -> list[str]:
+    import re
+
+    match = re.search(rf'"?{field}"?\s*[:=]\s*\[(.*?)\]', raw, re.DOTALL)
+    if not match:
+        return []
+    return [item.strip() for item in re.findall(r'"([^"]+)"', match.group(1))]
+
+
+def _fallback_template_fit(prompt: str, code: str) -> dict:
+    issues = _fallback_review(prompt, code, {})
+    fits = not issues["has_issues"]
+    reason = "" if fits else "; ".join(issues["issues"][:2]) or "template fit could not be validated"
+    return {"fits": fits, "reason": reason}
+
+
+def _fallback_review(prompt: str, code: str, var_map: dict) -> dict:
+    import re
+
+    issues: list[str] = []
+    stripped = code.strip()
+
+    if not stripped:
+        issues.append("generated code is empty")
+
+    if "return" not in stripped:
+        issues.append("missing return statement")
+
+    if re.search(r'__([A-Z_]+)__|\{([a-z_]{3,})\}', stripped):
+        issues.append("code contains unresolved template placeholders")
+
+    bad_utils = re.findall(r'_utils\.array\.(?!new\b|markAsArray\b)([A-Za-z_]\w*)', stripped)
+    if bad_utils:
+        issues.append("code uses unsupported _utils.array helpers")
+
+    if re.search(r'(?<![\w])(?:require\s*\(|io\s*(?:\.|\[)|os\s*(?:\.|\[)|dofile\b|loadstring\b|load\s*\()', stripped):
+        issues.append("code uses forbidden libraries or loaders")
+
+    refs = _extract_wf_refs(stripped)
+    invalid_refs = [ref for ref in refs if not _is_allowed_ref(ref, var_map)]
+    if invalid_refs:
+        issues.append(f"code references variables not grounded in context: {', '.join(sorted(set(invalid_refs))[:3])}")
+
+    prompt_lower = prompt.lower()
+    code_lower = stripped.lower()
+    if any(kw in prompt_lower for kw in ("отфильтр", "filter")):
+        has_filter_shape = "_utils.array.new()" in stripped or "table.insert" in code_lower
+        if not has_filter_shape:
+            issues.append("filter task does not build a filtered result collection")
+
+    if any(kw in prompt_lower for kw in ("последн", "get last")) and "[#" not in stripped:
+        issues.append("last-element task does not clearly access the last array item")
+
+    if any(kw in prompt_lower for kw in ("сумм", "sum", "итого", "total")):
+        has_sum_shape = "+" in stripped or "tonumber" in code_lower
+        if not has_sum_shape:
+            issues.append("sum task does not look like an aggregation")
+
+    has_issues = bool(issues)
+    return {
+        "has_issues": has_issues,
+        "issues": issues,
+        "severity": "critical" if has_issues else "none",
+        "needs_another_round": False,
+    }
+
+
+def _extract_wf_refs(code: str) -> list[str]:
+    import re
+
+    return re.findall(r'\bwf\.(?:vars|initVariables)(?:\.[A-Za-z_]\w*)+', code)
+
+
+def _is_allowed_ref(ref: str, var_map: dict) -> bool:
+    if not var_map:
+        return True
+
+    for path in var_map:
+        if ref == path or ref.startswith(path + ".") or path.startswith(ref + "."):
+            return True
+    return False

@@ -19,13 +19,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from app.agents import ollama_client, rag_retriever
+from app.agents import ollama_client, rag_retriever, self_learner
 from app.pipeline import PipelineEvent, run as pipeline_run
 
 log = structlog.get_logger()
 
 # Active WebSocket connections for pipeline events
 _ws_connections: dict[str, WebSocket] = {}
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 @asynccontextmanager
@@ -43,6 +50,14 @@ async def lifespan(app: FastAPI):
                  msg="Model not ready, retrying in 5s...")
         await asyncio.sleep(5)
     log.info("startup", model_warmed=ok)
+
+    if _env_flag("LOCALSCRIPT_RESET_LEARNED_ON_START", default=False):
+        try:
+            deleted = rag_retriever.delete_learned()
+            log.info("startup", deleted_learned=deleted,
+                     msg="Reset learned KB entries on startup")
+        except Exception as e:
+            log.warning("startup", kb_reset_error=str(e))
 
     log.info("startup", msg="Seeding ChromaDB with examples...")
     try:
@@ -165,6 +180,10 @@ async def health():
         "status": "ok" if ollama_status["status"] == "ok" else "degraded",
         "ollama": ollama_status,
         "knowledge_base": kb_stats,
+        "settings": {
+            "auto_learn": self_learner.is_enabled(),
+            "reset_learned_on_start": _env_flag("LOCALSCRIPT_RESET_LEARNED_ON_START", default=False),
+        },
     }
 
 

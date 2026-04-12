@@ -32,20 +32,19 @@ ollama pull qwen3.5:9b
 ollama run qwen3.5:9b \
   --option num_ctx 4096 \
   --option num_predict 256 \
-  --option num_batch 1 \
-  --option num_parallel 1
+  --option num_batch 1
 ```
 
-> These parameters are fixed and applied automatically by the application via `ollama_client.py`.
-> The Docker Compose setup configures Ollama with these exact values at startup.
+> The application fixes `num_ctx=4096`, `num_predict=256`, and `num_batch=1` per request via `ollama_client.py`.
+> `parallel=1` is enforced server-side in Docker Compose via `OLLAMA_NUM_PARALLEL=1`.
 
 | Parameter | Value | Description |
 |---|---|---|
 | `num_ctx` | 4096 | Context window size |
 | `num_predict` | 256 | Max output tokens per call |
 | `batch` | 1 | Batch size |
-| `parallel` | 1 | Parallel requests |
-| VRAM peak | ~7.1 GB | Fits within 8 GB limit |
+| `parallel` | 1 | Enforced server-side via `OLLAMA_NUM_PARALLEL=1` |
+| VRAM verification | required | Capture live with `nvidia-smi` on the target GPU |
 
 ## API
 
@@ -67,7 +66,7 @@ curl -X POST http://localhost:8080/generate \
   "explanation": "Возвращает последний элемент из списка email-адресов.",
   "confidence": 1.0,
   "source": "pattern",
-  "meta": {"llm_calls": 0, "pattern": "last_element"}
+  "meta": {"llm_calls": 3, "pattern": "last_element"}
 }
 ```
 
@@ -111,12 +110,12 @@ curl http://localhost:8080/health
 │  │             │   │              │   │  luac (syntax)   │   │
 │  │ ChromaDB    │   │ qwen3.5:9b   │   │  lua (runtime)   │   │
 │  │ all-MiniLM  │   │              │   │  domain rules    │   │
-│  │ 8 patterns  │   │              │   │                  │   │
+│  │ seed + KB   │   │              │   │                  │   │
 │  └─────────────┘   └──────────────┘   └──────────────────┘   │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-## Agent Pipeline (13 agents)
+## Agent Pipeline (13 agents + feedback loop)
 
 ```
 User Request
@@ -131,14 +130,18 @@ User Request
 [1] Intent Extractor       ← LLM → {op_type, complexity, confidence}
      │
      ▼
-[PM] Pattern Matcher ══════════════════════════════▶ RETURN (0 LLM calls)
-     │ (keyword miss)           (hit: hardcoded template)
+[PM] Pattern Matcher ══════════════════════╗
+     │ (keyword miss)    (hit: hardcoded)  ▼
+     │                    [FJ] Final Judge → Explainability ──▶ RETURN
      ▼
 [2] RAG Retriever          ← ChromaDB + all-MiniLM-L6-v2 + self-learned
      │
-     ├── similarity > 0.82 ──────────────────────▶ RETURN (0 LLM calls)
-     │                        (template substitution)
+     ├── similarity >= 0.90 ─▶ [Critic gate] ─▶ [FJ] Final Judge ─▶ Explainability ─▶ RETURN
      ├── confidence < 0.5 ──▶ [Clarification ✦]  (chat mode only)
+     │                        user answers → enriched prompt → continue pipeline
+     │
+     ├── user reports error ─▶ [Refiner ✦] → Explainability
+     │   "не работает", "ошибка: X"          real error → fix → return
      │
      ▼
 [3] Planner                ← LLM → function list (complex tasks only)
@@ -161,8 +164,8 @@ User Request
 [8] Explainability ✦       ← LLM → 1 sentence RU explanation
      │
      ▼
-[SL] Self-Learning ✦       ← add (prompt, code) to ChromaDB → KB grows
-     │
+[SL] Self-Learning ✦       ← optional, disabled by default in judge mode
+     │                        can be enabled explicitly for demo / iterative use
      ▼
 [9] Formatter              ← lua{...}lua wrap + JSON response
 
@@ -171,12 +174,14 @@ User Request
 
 ## Generation Strategies for 256-token limit
 
-| Strategy | When | LLM calls | Quality |
+| Strategy | When | Typical behavior | Quality |
 |---|---|---|---|
-| Hardcoded Pattern | Keyword match | 0 | Perfect |
-| RAG Template | similarity > 0.82 | 0 | Very high |
-| Simple Generate | Simple tasks | 1 | High |
-| Chunked Generate | Complex tasks (>15 lines) | N | High |
+| Hardcoded Pattern | Keyword match | cheapest path: intent → pattern → judge → explain | Very high |
+| RAG Template | High semantic similarity | reuse seed/learned template with critic + judge | Very high |
+| Error Correction | User reports error in `/chat` | direct refiner path with explanation | High |
+| Simple Generate | Simple tasks | intent → generate → critic → validate → judge | High |
+| Chunked Generate | Complex tasks (>15 lines) | planner + multi-call generation under 256-token cap | High |
+| Self-Learning | Optional demo mode | disabled by default in reproducible judge mode | Optional |
 
 ## Project Structure
 
@@ -193,7 +198,7 @@ localscript/
 │   │   ├── context_analyzer.py # Deterministic JSON context parser
 │   │   ├── schema_inferencer.py# LLM → infer wf.vars without context ✦
 │   │   ├── intent_extractor.py # LLM → {op_type, complexity, confidence}
-│   │   ├── rag_retriever.py    # ChromaDB + embeddings + self-learning
+│   │   ├── rag_retriever.py    # ChromaDB + embeddings + KB reset helpers
 │   │   ├── clarification.py    # Generate clarifying question
 │   │   ├── planner.py          # LLM → function signatures list
 │   │   ├── code_generator.py   # Simple (1 call) + chunked (N calls)
@@ -202,11 +207,11 @@ localscript/
 │   │   ├── runtime_tester.py   # lua interpreter + test harness ✦
 │   │   ├── refiner.py          # Fix code with real error
 │   │   ├── explainability.py   # RU explanation ✦
-│   │   ├── self_learner.py     # Add to ChromaDB ✦
+│   │   ├── self_learner.py     # Optional auto-learning ✦
 │   │   └── formatter.py        # lua{...}lua wrap
 │   ├── knowledge/
-│   │   ├── hardcoded_patterns.py  # 8 deterministic templates
-│   │   ├── examples.py            # 8 public dataset examples for ChromaDB
+│   │   ├── hardcoded_patterns.py  # Deterministic template library
+│   │   ├── examples.py            # Seed examples for ChromaDB
 │   │   └── lua_constraints.py     # Domain rules + system prompt
 └── tui/
     └── app.py                  # Terminal UI (Textual) ✦
@@ -214,19 +219,22 @@ localscript/
 
 ## Demo Scenarios for Judges
 
-### Scenario 1 — Pattern Hit (0 LLM calls)
+### Scenario 1 — Pattern fast path
 ```bash
 curl -X POST http://localhost:8080/generate \
   -d '{"prompt": "Из полученного списка email получи последний.",
        "context": {"wf": {"vars": {"emails": ["a@b.com", "b@c.com"]}}}}'
-# → source: "pattern", llm_calls: 0, confidence: 1.0
+# → source: "pattern", llm_calls: 3, confidence: 1.0
 ```
 
-### Scenario 2 — Self-Learning in action
+### Scenario 2 — Optional self-learning demo
 ```bash
+# Enable only if you explicitly want adaptive KB updates for a demo session:
+# LOCALSCRIPT_AUTO_LEARN=1 docker compose up --build
+
 # First call → generates code → adds to ChromaDB
 curl -X POST http://localhost:8080/generate -d '{"prompt": "Найди максимум в списке чисел", "context": {"wf": {"vars": {"nums": [3,1,4,1,5]}}}}'
-# Second call → RAG similarity 0.99 → template substitution
+# Second call → likely reuses the stored example through RAG
 curl -X POST http://localhost:8080/generate -d '{"prompt": "Найди максимум в списке чисел", "context": {"wf": {"vars": {"nums": [7,2,9]}}}}'
 ```
 
@@ -250,6 +258,44 @@ curl -X POST http://localhost:8080/generate \
 python tui/app.py --server http://localhost:8080
 ```
 Press `Ctrl+G` to generate. Watch agents light up in real time.
+
+## Judge Mode & Reproducibility
+
+The default `docker compose up --build` profile starts the system in a reproducible evaluation mode:
+
+- `LOCALSCRIPT_AUTO_LEARN=0` — successful requests do not mutate the KB automatically
+- `LOCALSCRIPT_RESET_LEARNED_ON_START=1` — any previously learned entries are removed on startup
+- `/health` exposes both flags in the `settings` object
+- `DELETE /kb/learned` can be called manually to reset the learned KB during a demo
+
+If you want adaptive behavior for a live demo, enable it explicitly:
+
+```bash
+LOCALSCRIPT_AUTO_LEARN=1 LOCALSCRIPT_RESET_LEARNED_ON_START=0 docker compose up --build
+```
+
+Manual KB reset:
+
+```bash
+curl -X DELETE http://localhost:8080/kb/learned
+```
+
+## VRAM / No-Offload Verification
+
+For jury recording, verify the resource constraint on the target machine during a live request:
+
+```bash
+watch -n 0.5 nvidia-smi
+```
+
+In parallel, keep the Ollama runtime visible:
+
+```bash
+docker exec localscript-ollama ollama ps
+curl http://localhost:8080/health
+```
+
+The demo should show one loaded model, `parallel=1`, and GPU memory usage staying within the 8 GB limit on the target GPU.
 
 ## Clarification and multi-turn interaction
 
@@ -287,6 +333,7 @@ curl -X POST http://localhost:8080/chat \
 - All processing happens locally — no data leaves your network
 - No external AI API calls at runtime
 - ChromaDB persisted in Docker volume — your data stays yours
+- Judge mode starts from a clean learned-KB state for reproducibility
 - Lua code executed in sandboxed subprocess with 5-second timeout
 
 ## Requirements

@@ -71,6 +71,8 @@ services:
       - OLLAMA_MODEL=qwen3.5:9b
       - CHROMA_PATH=/data/chroma
       - PYTHONUNBUFFERED=1
+      - LOCALSCRIPT_AUTO_LEARN=0
+      - LOCALSCRIPT_RESET_LEARNED_ON_START=1
     volumes:
       - chroma_data:/data/chroma
     restart: unless-stopped

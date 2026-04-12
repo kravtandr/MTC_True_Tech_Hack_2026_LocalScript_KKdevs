@@ -13,6 +13,7 @@ log = structlog.get_logger()
 
 OLLAMA_BASE = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
 MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:9b")
+RESPONSE_TIMEOUT_SECONDS = float(os.getenv("LOCALSCRIPT_RESPONSE_TIMEOUT_SEC", "600"))
 
 # Fixed inference parameters as required by hackathon judges:
 # num_ctx=4096, num_predict=256, num_batch=1, num_parallel=1
@@ -35,7 +36,7 @@ def get_client() -> httpx.AsyncClient:
     if _client is None or _client.is_closed:
         _client = httpx.AsyncClient(
             base_url=OLLAMA_BASE,
-            timeout=httpx.Timeout(120.0, connect=10.0),
+            timeout=httpx.Timeout(RESPONSE_TIMEOUT_SECONDS, connect=10.0),
         )
     return _client
 

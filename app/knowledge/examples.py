@@ -167,4 +167,83 @@ EXAMPLES = [
         "description": "Convert ISO 8601 datetime string to Unix epoch seconds",
         "tags": ["unix", "timestamp", "epoch", "datetime", "ISO8601", "convert"],
     },
+    {
+        "id": "ex_09_first_element",
+        "prompt": "Получи первый элемент из списка телефонов.",
+        "context": '{"wf": {"vars": {"phones": ["+7 900 000-00-01", "+7 900 000-00-02"]}}}',
+        "code": "return wf.vars.phones[1]",
+        "description": "Get first element of array",
+        "tags": ["array", "first", "index"],
+    },
+    {
+        "id": "ex_10_array_length",
+        "prompt": "Верни количество элементов в списке заявок.",
+        "context": '{"wf": {"vars": {"requests": [{"id": 1}, {"id": 2}, {"id": 3}]}}}',
+        "code": "return #wf.vars.requests",
+        "description": "Get array length",
+        "tags": ["array", "length", "count", "size"],
+    },
+    {
+        "id": "ex_11_sum_array",
+        "prompt": "Посчитай сумму всех чисел в массиве amounts.",
+        "context": '{"wf": {"vars": {"amounts": [10, 20, 30, 40]}}}',
+        "code": (
+            "local total = 0\n"
+            "for _, v in ipairs(wf.vars.amounts) do\n"
+            "  total = total + (tonumber(v) or 0)\n"
+            "end\n"
+            "return total"
+        ),
+        "description": "Sum all elements of numeric array",
+        "tags": ["sum", "array", "math", "total", "numeric"],
+    },
+    {
+        "id": "ex_12_string_join",
+        "prompt": "Объедини все элементы списка names через запятую в одну строку.",
+        "context": '{"wf": {"vars": {"names": ["Иван", "Пётр", "Сергей"]}}}',
+        "code": 'return table.concat(wf.vars.names, ", ")',
+        "description": "Join array elements into a comma-separated string",
+        "tags": ["join", "concat", "string", "array", "delimiter"],
+    },
+    {
+        "id": "ex_13_null_coalesce",
+        "prompt": "Верни значение переменной username, а если оно пустое — верни 'Гость'.",
+        "context": '{"wf": {"vars": {"username": ""}}}',
+        "code": 'return (wf.vars.username ~= nil and wf.vars.username ~= "") and wf.vars.username or "Гость"',
+        "description": "Return variable or default value if nil or empty",
+        "tags": ["default", "fallback", "nil", "empty", "coalesce"],
+    },
+    {
+        "id": "ex_14_string_trim",
+        "prompt": "Обрежь пробелы по краям строки в переменной input.",
+        "context": '{"wf": {"vars": {"input": "  hello world  "}}}',
+        "code": 'return (wf.vars.input):match("^%s*(.-)%s*$")',
+        "description": "Trim leading and trailing whitespace",
+        "tags": ["trim", "strip", "whitespace", "string", "clean"],
+    },
+    {
+        "id": "ex_15_max_array",
+        "prompt": "Найди максимальное значение среди чисел в массиве scores.",
+        "context": '{"wf": {"vars": {"scores": [3, 7, 1, 9, 4]}}}',
+        "code": (
+            "local max_val = nil\n"
+            "for _, v in ipairs(wf.vars.scores) do\n"
+            "  local n = tonumber(v)\n"
+            "  if n and (max_val == nil or n > max_val) then\n"
+            "    max_val = n\n"
+            "  end\n"
+            "end\n"
+            "return max_val"
+        ),
+        "description": "Find maximum value in numeric array",
+        "tags": ["max", "maximum", "array", "math", "numeric"],
+    },
+    {
+        "id": "ex_16_to_number",
+        "prompt": "Преобразуй строку из переменной price_str в число.",
+        "context": '{"wf": {"vars": {"price_str": "199.99"}}}',
+        "code": "return tonumber(wf.vars.price_str)",
+        "description": "Convert string variable to number",
+        "tags": ["tonumber", "convert", "string", "number", "parse"],
+    },
 ]

@@ -12,8 +12,10 @@ from typing import Tuple
 FORBIDDEN_PATTERNS = [
     (r'\$\.', "JsonPath access ($.xxx) not allowed, use direct path wf.vars.xxx"),
     (r'\brequire\s*\(', "require() not allowed in LowCode Lua"),
-    (r'\bio\b', "io library not allowed"),
-    (r'\bos\b', "os library not allowed"),
+    # Block global library usage without rejecting harmless local variables like
+    # `local os = "-"` in ISO 8601 parsing logic.
+    (r'(?<![\w])io\s*(?:\.|\[)', "io library not allowed"),
+    (r'(?<![\w])os\s*(?:\.|\[)', "os library not allowed"),
     (r'\bdofile\b', "dofile() not allowed"),
     (r'\bload\s*\(', "load() not allowed"),
     (r'\bloadstring\b', "loadstring() not allowed"),

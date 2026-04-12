@@ -102,14 +102,14 @@ paths:
                         description: Имя сработавшего паттерна (если source=pattern)
               examples:
                 pattern_hit:
-                  summary: Паттерн (0 LLM-вызовов)
+                  summary: Паттерн + проверка пайплайном
                   value:
                     code: "lua{return wf.vars.emails[#wf.vars.emails]}lua"
                     explanation: "Возвращает последний элемент из списка email-адресов."
                     confidence: 1.0
                     source: "pattern"
                     meta:
-                      llm_calls: 0
+                      llm_calls: 3
                       pattern: "last_element"
                 generated:
                   summary: LLM-генерация
@@ -213,4 +213,50 @@ paths:
                   ollama:
                     type: object
                   knowledge_base:
+                    type: object
+                  settings:
+                    type: object
+                    properties:
+                      auto_learn:
+                        type: boolean
+                      reset_learned_on_start:
+                        type: boolean
+
+  /kb/stats:
+    get:
+      summary: Статистика базы знаний
+      operationId: kbStats
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  seeded:
+                    type: integer
+                  learned:
+                    type: integer
+
+  /kb/learned:
+    delete:
+      summary: Очистить learned-часть базы знаний
+      operationId: kbDeleteLearned
+      description: |
+        Удаляет все auto-learned и user-saved записи, оставляя только seed-примеры.
+        Полезно для воспроизводимого демо и чистого старта перед прогоном жюри.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: integer
+                  kb:
                     type: object

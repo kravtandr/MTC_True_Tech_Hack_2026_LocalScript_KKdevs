@@ -10,7 +10,7 @@ INTENT_SYSTEM = """Extract intent from a Lua code generation request. Reply ONLY
 
 JSON schema:
 {
-  "op_type": "<one of: last_element|counter|filter_array|clear_fields|iso8601|ensure_array|unix_timestamp|extend_code|other>",
+  "op_type": "<one of: last_element|first_element|array_length|counter|filter_array|clear_fields|iso8601|ensure_array|unix_timestamp|sum_array|max_in_array|min_in_array|string_join|string_trim|string_upper|string_lower|string_contains|string_replace|sort_array|to_number|to_string|null_coalesce|math_op|extend_code|other>",
   "complexity": "<simple|complex>",
   "confidence": <float 0.0-1.0>,
   "var_hints": ["<variable name hints from the request>"],
@@ -18,7 +18,7 @@ JSON schema:
 }
 
 Rules:
-- simple: single expression or loop, fits in ~10 lines
+- simple: single expression or short loop, fits in ~10 lines
 - complex: multiple functions, datetime parsing, >15 lines expected
 - confidence: how sure you are about op_type (1.0 = certain)"""
 
