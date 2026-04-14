@@ -18,13 +18,17 @@ After startup:
 
 - **API**: `http://localhost:8080/generate`
 - **Docs**: `http://localhost:8080/docs`
-- **TUI**: `pip install textual rich websockets && python tui/app.py`
+- **TUI**: `docker exec -it localscript-app python tui/app.py`
 
-> **Requirements:** Docker + Docker Compose v2, NVIDIA GPU ≥ 8 GB VRAM, NVIDIA Container Toolkit (`nvidia-docker2`).
+> **Requirements:** Docker + Docker Compose v2, NVIDIA GPU ≥ 8 GB VRAM, NVIDIA Container Toolkit (`nvidia-docker2`), Ollama ≥ 0.20.5 (same as `ollama/ollama:0.20.5` in `docker-compose.yml`).
 
 ## Model
 
-**Pull (required once):**
+The default setup assumes **`qwen3.5:9b` is pulled automatically** when you start the stack: the `model-puller` service in `docker-compose.yml` waits for the Ollama container, runs `ollama pull` against it, then the app starts. You normally do **not** need to pull the model by hand.
+
+**Using Ollama on the host** (instead of the bundled Ollama service) requires **changing `docker-compose.yml`**: for example, stop using the `ollama` and `model-puller` services, set `OLLAMA_BASE_URL` on `app` to your host’s Ollama URL, and ensure `qwen3.5:9b` is already available there. Adjust ports, networks, and GPU settings to match your environment.
+
+**Manual pull** (host Ollama, or to verify a local install):
 
 ```bash
 ollama pull qwen3.5:9b
@@ -96,6 +100,7 @@ curl http://localhost:8080/health
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  LocalScript System                                            │
+│  127.0.0.1:8080 (REST API) · 127.0.0.1:11434 (Ollama)          │
 │                                                                │
 │  ┌──────────┐  ┌────────────────────────────┐                  │
 │  │ REST API │  │       Terminal UI (TUI)     │                 │
@@ -404,21 +409,8 @@ replace_chars        PASS         9.0/10     9/10       Код семантич�
 ## Requirements
 
 - Docker + Docker Compose v2 (Linux, macOS, Windows)
+- Ollama ≥ 0.20.5 (matches image tag `ollama/ollama:0.20.5` in `docker-compose.yml`; for a host-installed Ollama, use this version or newer)
 - NVIDIA GPU with ≥ 8 GB VRAM (for Ollama)
 - NVIDIA Container Toolkit (`nvidia-docker2`) — required only for `--profile ollama`
 - For TUI: Python 3.10+ with `pip install textual rich websockets`
 
-Найди медиану числовых значений в поле latencyMs у массива замеров wf.vars.samples.
-{
-  "wf": {
-    "vars": {
-      "samples": [
-        {"latencyMs": 12},
-        {"latencyMs": 45},
-        {"latencyMs": 33},
-        {"latencyMs": 1},
-        {"latencyMs": 8}
-      ]
-    }
-  }
-}
