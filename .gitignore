@@ -23,6 +23,7 @@ env/
 !.env.example
 .cursor/
 .claude/
+.codex/
 
 # Pytest / coverage
 .pytest_cache/

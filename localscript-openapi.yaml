@@ -12,6 +12,9 @@ paths:
     post:
       summary: Сгенерировать Lua-код по тексту задачи
       operationId: generate
+      description: |
+        Тот же пайплайн, что и у /chat: уточняющие вопросы, история диалога,
+        follow-up к предыдущему коду. Отличается только путём в API.
       requestBody:
         required: true
         content:
@@ -42,6 +45,23 @@ paths:
                           type: object
                           description: Входные переменные схемы (wf.initVariables.*)
                           additionalProperties: true
+                session_id:
+                  type: string
+                  nullable: true
+                  description: Идентификатор сессии (генерируется сервером при отсутствии)
+                history:
+                  type: array
+                  nullable: true
+                  description: История диалога — как у /chat; передавать полностью на каждом шаге
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
             examples:
               simple_array:
                 summary: Получить последний элемент списка
@@ -65,16 +85,23 @@ paths:
                   prompt: "Функция factorial(n) для n >= 0"
       responses:
         "200":
-          description: OK
+          description: OK — формат как у /chat (код и/или уточнение)
           content:
             application/json:
               schema:
                 type: object
-                required: [code]
+                required: [session_id, code]
                 properties:
+                  session_id:
+                    type: string
+                    description: Идентификатор сессии (переданный или выданный сервером)
                   code:
                     type: string
-                    description: Сгенерированный Lua-код в формате lua{...}lua
+                    description: Сгенерированный Lua-код в формате lua{...}lua (пустая строка при уточнении)
+                  clarification:
+                    type: string
+                    nullable: true
+                    description: Уточняющий вопрос или ответ в режиме диалога (если код не сгенерирован)
                   explanation:
                     type: string
                     nullable: true
@@ -87,7 +114,7 @@ paths:
                   source:
                     type: string
                     nullable: true
-                    description: Источник кода — pattern | rag_template | generated | generated+inferred
+                    description: Источник кода — pattern | rag_template | generated | generated+inferred | clarification
                   meta:
                     type: object
                     nullable: true

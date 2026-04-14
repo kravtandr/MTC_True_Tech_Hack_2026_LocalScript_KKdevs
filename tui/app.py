@@ -13,7 +13,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import asyncio
 import base64
 import json
 import os
@@ -26,7 +25,7 @@ import subprocess
 
 import httpx
 import websockets
-from textual import on, work
+from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
@@ -300,6 +299,25 @@ class ChatLog(Widget):
         if text:
             self._log().append_text(f"  💡 {text}\n")
 
+    def push_runtime_output(self, output: str | None, note: str | None = None) -> None:
+        """Вывод последнего прогона Lua (runtime_tester) под объяснением."""
+        if note == "no_context":
+            self._log().append_text(
+                "  ⚙ Прогон Lua не выполнялся (нет JSON контекста wf для заглушки)\n"
+            )
+            return
+        if not output:
+            return
+        text = output.strip()
+        if not text:
+            return
+        if "\n" in text:
+            self._log().append_text("  ⚙ Результат прогона:\n")
+            for line in text.splitlines():
+                self._log().append_text(f"     {line}\n")
+        else:
+            self._log().append_text(f"  ⚙ Результат прогона: {text}\n")
+
     def push_clarification(self, text: str) -> None:
         self._log().append_text(f"\n◆ {text}\n")
 
@@ -349,6 +367,47 @@ class ChatLog(Widget):
         self._log().load_text("")
 
 
+def _try_split_prompt_and_wf_context(text: str) -> tuple[str, dict] | None:
+    """Если буфер вида «текст задачи» + JSON объекта (с первой «{»), вернуть (prompt, context).
+
+    Совпадает с блоками из demo/video-plan: строка запроса, затем многострочный ``{"wf": ...}``.
+    """
+    raw = text.strip()
+    if "{" not in raw:
+        return None
+    brace = raw.find("{")
+    prompt = raw[:brace].strip()
+    json_part = raw[brace:]
+    try:
+        ctx = json.loads(json_part)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(ctx, dict):
+        return None
+    return (prompt, ctx)
+
+
+class PromptInput(Input):
+    """Одиночная строка ввода; вставка многострочного текста — иначе Textual берёт только 1-ю строку."""
+
+    async def _on_paste(self, event: events.Paste) -> None:
+        text = event.text or ""
+        if not text:
+            event.stop()
+            return
+        split = _try_split_prompt_and_wf_context(text)
+        if split is not None:
+            prompt, ctx = split
+            bar = self.parent
+            if bar is not None and hasattr(bar, "apply_prompt_and_context"):
+                bar.apply_prompt_and_context(prompt, ctx)
+            event.stop()
+            return
+        line = text.splitlines()[0]
+        self.insert_text_at_cursor(line)
+        event.stop()
+
+
 class InputBar(Static):
     """Bottom input — supports paste, slash commands, JSON context."""
 
@@ -389,7 +448,7 @@ class InputBar(Static):
                 id="ctx-input",
                 language="json",
             )
-        yield Input(
+        yield PromptInput(
             placeholder="Опишите задачу…  /new  /resume  /save  /clear  /help",
             id="prompt-input",
         )
@@ -433,6 +492,24 @@ class InputBar(Static):
 
     def focus_prompt(self) -> None:
         self.query_one("#prompt-input", Input).focus()
+
+    def apply_prompt_and_context(self, prompt: str, context: dict) -> None:
+        """Заполнить строку задачи и панель JSON (показать контекст)."""
+        pin = self.query_one("#prompt-input", Input)
+        pin.value = prompt
+        pin.cursor_position = len(prompt)
+        wrap = self.query_one("#ctx-wrap")
+        wrap.add_class("visible")
+        ta = self.query_one("#ctx-input", TextArea)
+        ta.text = json.dumps(context, ensure_ascii=False, indent=2)
+        pin.focus()
+
+    def reset_context(self) -> None:
+        """Вернуть JSON контекста к шаблону и скрыть панель (для /new)."""
+        ta = self.query_one("#ctx-input", TextArea)
+        ta.text = '{"wf": {"vars": {}}}'
+        wrap = self.query_one("#ctx-wrap")
+        wrap.remove_class("visible")
 
 
 # ── Clipboard helper ─────────────────────────────────────────────────────────
@@ -613,6 +690,10 @@ class LocalScriptTUI(App):
             side = self.query_one("#side-panel", SidePanel)
             side.set_session(self._session_id)
             side.reset()
+            try:
+                self.query_one("#input-bar", InputBar).reset_context()
+            except Exception:
+                pass
 
     def _session_title(self) -> str:
         return next(
@@ -668,6 +749,12 @@ class LocalScriptTUI(App):
         """
         text = _read_clipboard()
         if not text:
+            return
+        bar = self.query_one("#input-bar", InputBar)
+        split = _try_split_prompt_and_wf_context(text)
+        if split is not None:
+            prompt, ctx = split
+            bar.apply_prompt_and_context(prompt, ctx)
             return
         inp = self.query_one("#prompt-input", Input)
         # Insert at cursor position (append if cursor info not available)
@@ -1015,6 +1102,11 @@ class LocalScriptTUI(App):
                             chat.push_code(clean, source)
                             if explanation:
                                 chat.push_explanation(explanation)
+                            meta_result = msg.get("meta") or {}
+                            chat.push_runtime_output(
+                                meta_result.get("runtime_output"),
+                                meta_result.get("runtime_note"),
+                            )
 
                             self._history.append({"role": "user", "content": prompt})
                             self._history.append({"role": "assistant", "content": code})

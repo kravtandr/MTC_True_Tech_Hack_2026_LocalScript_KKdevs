@@ -9,6 +9,9 @@ def format_code(code: str) -> str:
     return f"lua{{{code}}}lua"
 
 
+_RUNTIME_OUTPUT_MAX = 4096
+
+
 def build_response(
     code: str,
     explanation: str = "",
@@ -20,6 +23,8 @@ def build_response(
     debate_rounds: int = 0,
     retry_count: int = 0,
     kb_stats: dict | None = None,
+    runtime_output: str | None = None,
+    runtime_note: str | None = None,
 ) -> dict:
     """Build the full API response dict."""
     formatted = format_code(code)
@@ -44,6 +49,15 @@ def build_response(
 
     if kb_stats:
         response["meta"]["kb"] = kb_stats
+
+    if runtime_note:
+        response["meta"]["runtime_note"] = runtime_note
+
+    if runtime_output is not None:
+        ro = runtime_output if len(runtime_output) <= _RUNTIME_OUTPUT_MAX else (
+            runtime_output[:_RUNTIME_OUTPUT_MAX] + "…"
+        )
+        response["meta"]["runtime_output"] = ro
 
     return response
 

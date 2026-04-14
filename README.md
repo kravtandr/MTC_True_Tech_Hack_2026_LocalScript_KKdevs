@@ -9,11 +9,13 @@ docker compose up --build
 ```
 
 That's it. Docker Compose will:
+
 1. Start Ollama with GPU passthrough
 2. Pull `qwen3.5:9b` automatically (once — cached in a Docker volume)
 3. Start the app only after the model is ready
 
 After startup:
+
 - **API**: `http://localhost:8080/generate`
 - **Docs**: `http://localhost:8080/docs`
 - **TUI**: `pip install textual rich websockets && python tui/app.py`
@@ -23,11 +25,13 @@ After startup:
 ## Model
 
 **Pull (required once):**
+
 ```bash
 ollama pull qwen3.5:9b
 ```
 
 **Run parameters (as required by judges):**
+
 ```bash
 ollama run qwen3.5:9b \
   --option num_ctx 4096 \
@@ -38,13 +42,15 @@ ollama run qwen3.5:9b \
 > The application fixes `num_ctx=4096`, `num_predict=256`, and `num_batch=1` per request via `ollama_client.py`.
 > `parallel=1` is enforced server-side in Docker Compose via `OLLAMA_NUM_PARALLEL=1`.
 
-| Parameter | Value | Description |
-|---|---|---|
-| `num_ctx` | 4096 | Context window size |
-| `num_predict` | 256 | Max output tokens per call |
-| `batch` | 1 | Batch size |
-| `parallel` | 1 | Enforced server-side via `OLLAMA_NUM_PARALLEL=1` |
+
+| Parameter         | Value    | Description                                      |
+| ----------------- | -------- | ------------------------------------------------ |
+| `num_ctx`         | 4096     | Context window size                              |
+| `num_predict`     | 256      | Max output tokens per call                       |
+| `batch`           | 1        | Batch size                                       |
+| `parallel`        | 1        | Enforced server-side via `OLLAMA_NUM_PARALLEL=1` |
 | VRAM verification | required | Capture live with `nvidia-smi` on the target GPU |
+
 
 ## API
 
@@ -60,6 +66,7 @@ curl -X POST http://localhost:8080/generate \
 ```
 
 **Response:**
+
 ```json
 {
   "code": "lua{return wf.vars.emails[#wf.vars.emails]}lua",
@@ -90,28 +97,28 @@ curl http://localhost:8080/health
 ┌────────────────────────────────────────────────────────────────┐
 │  LocalScript System                                            │
 │                                                                │
-│  ┌──────────┐  ┌────────────────────────────┐                │
-│  │ REST API │  │       Terminal UI (TUI)     │                │
-│  │ FastAPI  │  │       Textual + Rich        │                │
-│  └────┬─────┘  └────────────┬───────────────┘                │
-│       │                     │ HTTP / WebSocket               │
-│       └─────────────────────┘                                │
-│                              │                                  │
+│  ┌──────────┐  ┌────────────────────────────┐                  │
+│  │ REST API │  │       Terminal UI (TUI)     │                 │
+│  │ FastAPI  │  │       Textual + Rich        │                 │
+│  └────┬─────┘  └────────────┬───────────────┘                  │
+│       │                     │ HTTP / WebSocket                 │
+│       └─────────────────────┘                                  │
+│                              │                                 │
 │                    ┌─────────▼──────────┐                      │
 │                    │   Pipeline Engine  │                      │
 │                    │   (pipeline.py)    │                      │
 │                    └─────────┬──────────┘                      │
-│                              │                                  │
+│                              │                                 │
 │         ┌────────────────────┼────────────────────┐            │
 │         ▼                    ▼                    ▼            │
-│  ┌─────────────┐   ┌──────────────┐   ┌──────────────────┐   │
-│  │  Knowledge  │   │  LLM Agents  │   │   Validators     │   │
-│  │   Base      │   │  (Ollama)    │   │                  │   │
-│  │             │   │              │   │  luac (syntax)   │   │
-│  │ ChromaDB    │   │ qwen3.5:9b   │   │  lua (runtime)   │   │
-│  │ all-MiniLM  │   │              │   │  domain rules    │   │
-│  │ seed + KB   │   │              │   │                  │   │
-│  └─────────────┘   └──────────────┘   └──────────────────┘   │
+│  ┌─────────────┐   ┌──────────────┐   ┌──────────────────┐     │
+│  │  Knowledge  │   │  LLM Agents  │   │   Validators     │     │
+│  │   Base      │   │  (Ollama)    │   │                  │     │
+│  │             │   │              │   │  luac (syntax)   │     │
+│  │ ChromaDB    │   │ qwen3.5:9b   │   │  lua (runtime)   │     │
+│  │ all-MiniLM  │   │              │   │  domain rules    │     │
+│  │ seed + KB   │   │              │   │                  │     │
+│  └─────────────┘   └──────────────┘   └──────────────────┘     │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -174,14 +181,16 @@ User Request
 
 ## Generation Strategies for 256-token limit
 
-| Strategy | When | Typical behavior | Quality |
-|---|---|---|---|
-| Hardcoded Pattern | Keyword match | cheapest path: intent → pattern → judge → explain | Very high |
-| RAG Template | High semantic similarity | reuse seed/learned template with critic + judge | Very high |
-| Error Correction | User reports error in `/chat` | direct refiner path with explanation | High |
-| Simple Generate | Simple tasks | intent → generate → critic → validate → judge | High |
-| Chunked Generate | Complex tasks (>15 lines) | planner + multi-call generation under 256-token cap | High |
-| Self-Learning | Optional demo mode | disabled by default in reproducible judge mode | Optional |
+
+| Strategy          | When                          | Typical behavior                                    | Quality   |
+| ----------------- | ----------------------------- | --------------------------------------------------- | --------- |
+| Hardcoded Pattern | Keyword match                 | cheapest path: intent → pattern → judge → explain   | Very high |
+| RAG Template      | High semantic similarity      | reuse seed/learned template with critic + judge     | Very high |
+| Error Correction  | User reports error in `/chat` | direct refiner path with explanation                | High      |
+| Simple Generate   | Simple tasks                  | intent → generate → critic → validate → judge       | High      |
+| Chunked Generate  | Complex tasks (>15 lines)     | planner + multi-call generation under 256-token cap | High      |
+| Self-Learning     | Optional demo mode            | disabled by default in reproducible judge mode      | Optional  |
+
 
 ## Project Structure
 
@@ -220,6 +229,7 @@ localscript/
 ## Demo Scenarios for Judges
 
 ### Scenario 1 — Pattern fast path
+
 ```bash
 curl -X POST http://localhost:8080/generate \
   -d '{"prompt": "Из полученного списка email получи последний.",
@@ -228,6 +238,7 @@ curl -X POST http://localhost:8080/generate \
 ```
 
 ### Scenario 2 — Optional self-learning demo
+
 ```bash
 # Enable only if you explicitly want adaptive KB updates for a demo session:
 # LOCALSCRIPT_AUTO_LEARN=1 docker compose up --build
@@ -239,6 +250,7 @@ curl -X POST http://localhost:8080/generate -d '{"prompt": "Найди макс�
 ```
 
 ### Scenario 3 — Complex task: Critic Debate + Chunked Generation
+
 ```bash
 curl -X POST http://localhost:8080/generate \
   -d '{"prompt": "Конвертируй время в переменной recallTime в unix-формат.",
@@ -247,6 +259,7 @@ curl -X POST http://localhost:8080/generate \
 ```
 
 ### Scenario 4 — Schema Inferencer (no context)
+
 ```bash
 curl -X POST http://localhost:8080/generate \
   -d '{"prompt": "Из полученного списка телефонов получи последний."}'
@@ -254,9 +267,11 @@ curl -X POST http://localhost:8080/generate \
 ```
 
 ### Scenario 5 — TUI (run after docker compose up)
+
 ```bash
 python tui/app.py --server http://localhost:8080
 ```
+
 Press `Ctrl+G` to generate. Watch agents light up in real time.
 
 ## Judge Mode & Reproducibility
@@ -336,9 +351,74 @@ curl -X POST http://localhost:8080/chat \
 - Judge mode starts from a clean learned-KB state for reproducibility
 - Lua code executed in sandboxed subprocess with 5-second timeout
 
+## Результаты автоматического тестирования
+
+Ниже — сводки прогонов `test/run_tests.py` (single-shot и dialog, 1 прогон на кейс).
+
+**Про OpenAI в тестах:** внешний API используется **только** в этих вспомогательных скриптах (`test/evaluator.py`) как **LLM-as-judge** — отдельная модель оценивает семантическую близость сгенерированного Lua к эталону и формирует балл/комментарий. Это не часть продукта: контейнер приложения и пайплайн генерации кода **никогда** не вызывают OpenAI или другие внешние AI API. Без ключа оценку можно отключить флагом `--skip-eval` (тогда проверяется только ответ API без LLM-судьи).
+
+### Single-shot
+
+```
+================================================================================
+ИТОГИ SINGLE-SHOT ТЕСТИРОВАНИЯ (1 прогон(ов) на кейс)
+================================================================================
+ID                   Статус       Ср.балл    Мин-Макс   Комментарий
+--------------------------------------------------------------------------------
+last_element         PASS         10.0/10    10/10      Сгенерированный код полностью эквивал...
+counter              PASS         8.0/10     8/10       Код синтаксически корректен и по смыс...
+clear_fields         PASS         10.0/10    10/10      Сгенерированный код полностью эквивал...
+iso8601              PASS         10.0/10    10/10      Сгенерированный код полностью семанти...
+ensure_array         PASS         10.0/10    10/10      Сгенерированный код полностью семанти...
+filter_array         PASS         10.0/10    10/10      Сгенерированный код полностью эквивал...
+add_squared          PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+convert_unix         PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+sum_array            PASS         9.0/10     9/10       Код семантически эквивалентен эталону...
+concat_strings       PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+find_max             PASS         8.0/10     8/10       Код синтаксически корректен, использу...
+nested_access        PASS         10.0/10    10/10      Сгенерированный код семантически полн...
+first_element        PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+init_variable_read   PASS         10.0/10    10/10      Код семантически эквивалентен эталону...
+nil_coalesce         PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+count_matching       PASS         9.0/10     9/10       Код семантически эквивалентен эталону...
+map_double           PASS         10.0/10    10/10      Код семантически эквивалентен эталону...
+filter_positive      PASS         9.0/10     9/10       Код семантически эквивалентен эталону...
+min_element          PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+string_length        PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+join_init_prefix     PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+all_flags_true       PASS         10.0/10    10/10      Сгенерированный код семантически полн...
+any_flag_true        PASS         10.0/10    10/10      Код семантически полностью эквивалент...
+sorted_keys          PASS         10.0/10    10/10      Код семантически эквивалентен эталону...
+trim_whitespace      PASS         9.0/10     9/10       Код семантически эквивалентен эталону...
+tonumber_safe        PASS         10.0/10    10/10      Сгенерированный код семантически экви...
+even_check           PASS         10.0/10    10/10      Код семантически эквивалентен эталону...
+nth_element          PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+sum_field            PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+replace_chars        PASS         9.0/10     9/10       Код семантически решает ту же задачу:...
+--------------------------------------------------------------------------------
+Всего: 30 | Стабильно пройдено: 30 | Провалено: 0
+Средний балл: 9.5/10
+================================================================================
+```
+
 ## Requirements
 
 - Docker + Docker Compose v2 (Linux, macOS, Windows)
 - NVIDIA GPU with ≥ 8 GB VRAM (for Ollama)
 - NVIDIA Container Toolkit (`nvidia-docker2`) — required only for `--profile ollama`
 - For TUI: Python 3.10+ with `pip install textual rich websockets`
+
+Найди медиану числовых значений в поле latencyMs у массива замеров wf.vars.samples.
+{
+  "wf": {
+    "vars": {
+      "samples": [
+        {"latencyMs": 12},
+        {"latencyMs": 45},
+        {"latencyMs": 33},
+        {"latencyMs": 1},
+        {"latencyMs": 8}
+      ]
+    }
+  }
+}

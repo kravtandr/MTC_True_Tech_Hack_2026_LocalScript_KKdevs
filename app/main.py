@@ -91,67 +91,30 @@ app.add_middleware(
 
 # ── Request/Response models ──────────────────────────────────────────────────
 
-class GenerateRequest(BaseModel):
-    prompt: str
-    context: Optional[dict] = None
-
-
-class GenerateResponse(BaseModel):
-    code: str
-    explanation: Optional[str] = None
-    confidence: Optional[float] = None
-    source: Optional[str] = None
-    meta: Optional[dict] = None
-
-
 class ChatMessage(BaseModel):
     role: str  # "user" | "assistant"
     content: str
 
 
 class ChatRequest(BaseModel):
+    """Тело запроса для /chat и /generate — одно и то же поведение пайплайна."""
+
     prompt: str
     context: Optional[dict] = None
     history: Optional[list[ChatMessage]] = None
     session_id: Optional[str] = None
 
 
-# ── Endpoints ────────────────────────────────────────────────────────────────
-
-@app.post("/generate", response_model=GenerateResponse)
-async def generate(request: GenerateRequest):
-    """
-    Generate Lua code from natural language prompt.
-    Main endpoint per OpenAPI contract.
-    """
-    log.info("generate", prompt=request.prompt[:80])
-
-    result = await pipeline_run(
-        prompt=request.prompt,
-        context=request.context,
-        chat_mode=False,
-    )
-
-    if "clarification" in result:
-        return GenerateResponse(
-            code="",
-            explanation=result["clarification"],
-            source="clarification",
-        )
-
-    return GenerateResponse(**_filter_response(result))
+# Обратная совместимость имён в OpenAPI/клиентах
+GenerateRequest = ChatRequest
 
 
-@app.post("/chat")
-async def chat(request: ChatRequest):
-    """
-    Multi-turn chat endpoint with clarification support.
-    Maintains conversation history for context.
-    """
+async def _run_pipeline_like_chat(request: ChatRequest, *, endpoint: str) -> dict:
+    """Общий путь: как /chat (уточнения, история, follow-up, conversation)."""
     session_id = request.session_id or str(uuid.uuid4())
     history = [m.model_dump() for m in (request.history or [])]
 
-    log.info("chat", session_id=session_id, prompt=request.prompt[:80])
+    log.info(endpoint, session_id=session_id, prompt=request.prompt[:80])
 
     result = await pipeline_run(
         prompt=request.prompt,
@@ -164,6 +127,24 @@ async def chat(request: ChatRequest):
         "session_id": session_id,
         **_filter_response(result),
     }
+
+
+# ── Endpoints ────────────────────────────────────────────────────────────────
+
+@app.post("/generate")
+async def generate(request: GenerateRequest):
+    """
+    Генерация Lua-кода — тот же пайплайн, что и у /chat (уточнения, история).
+    """
+    return await _run_pipeline_like_chat(request, endpoint="generate")
+
+
+@app.post("/chat")
+async def chat(request: ChatRequest):
+    """
+    Многооборотный чат — то же тело ответа и та же логика, что у /generate.
+    """
+    return await _run_pipeline_like_chat(request, endpoint="chat")
 
 
 @app.get("/health")
@@ -330,4 +311,8 @@ def _filter_response(result: dict) -> dict:
     if clarification:
         filtered["clarification"] = clarification
         filtered["source"] = result.get("source") or "clarification"
+        # Как в старом /generate: текст уточнения дублируется в explanation для клиентов,
+        # которые читают только explanation при пустом code.
+        if not filtered["explanation"]:
+            filtered["explanation"] = clarification
     return filtered

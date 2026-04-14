@@ -265,6 +265,8 @@ async def run(
         "debate_rounds": 0,
         "retry_count": 0,
         "kb_stats": None,
+        "runtime_output": None,
+        "runtime_note": None,
     }
 
     async def emit(agent: str, status: str, **data):
@@ -305,6 +307,8 @@ async def run(
                     confidence=0.85,
                     source="user_corrected",
                     llm_calls=state["llm_calls"],
+                    runtime_output=state.get("runtime_output"),
+                    runtime_note=state.get("runtime_note"),
                 )
 
     # ─── Code follow-up (modify / extend previous result) ────────────────────
@@ -384,6 +388,8 @@ async def run(
                     source="followup",
                     llm_calls=state["llm_calls"],
                     retry_count=state["retry_count"],
+                    runtime_output=state.get("runtime_output"),
+                    runtime_note=state.get("runtime_note"),
                 )
 
             log.info("followup_modifier", rejected=True, comment=verdict["comment"])
@@ -447,6 +453,8 @@ async def run(
                 source="pattern",
                 pattern_name=pattern_result["pattern_name"],
                 llm_calls=state["llm_calls"],
+                runtime_output=state.get("runtime_output"),
+                runtime_note=state.get("runtime_note"),
             )
 
         # Judge rejected — fall through to LLM generation with rejection context
@@ -513,6 +521,8 @@ async def run(
                     source="rag_template",
                     similarity=similarity,
                     llm_calls=state["llm_calls"],
+                    runtime_output=state.get("runtime_output"),
+                    runtime_note=state.get("runtime_note"),
                 )
 
             # Judge rejected — fall through to LLM generation with rejection context
@@ -645,6 +655,8 @@ async def run(
         llm_calls=state["llm_calls"],
         debate_rounds=state["debate_rounds"],
         retry_count=state["retry_count"],
+        runtime_output=state.get("runtime_output"),
+        runtime_note=state.get("runtime_note"),
     )
 
 
@@ -778,13 +790,17 @@ async def _validate_and_retry(
         # Without actual wf.vars data the harness stub is empty and the
         # generated code will always fail on variable access (nil index).
         if raw_context is None:
+            state["runtime_note"] = "no_context"
+            state["runtime_output"] = None
             await _emit(event_cb, "runtime_tester", "skip",
                         reason="no context — cannot build meaningful stub")
             log.info("runtime_tester", skipped=True, reason="no real context")
             break
 
+        state["runtime_note"] = None
         await _emit(event_cb, "runtime_tester", "active")
         passed, output = runtime_tester.test(code, raw_context)
+        state["runtime_output"] = output
         await _emit(event_cb, "runtime_tester", "done", passed=passed, output=output[:100] if output else "")
         log.info("runtime_tester", passed=passed, output=output[:50] if output else None)
 
