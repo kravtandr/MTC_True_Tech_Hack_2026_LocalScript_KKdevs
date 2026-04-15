@@ -1,5 +1,19 @@
 # LocalScript — AI Agent for Lua Code Generation
 
+Решение команды **KK Devs** (**KKdevs**) для хакатона [**МТС True Tech Hack 2026**](https://truetecharena.ru/contests/true-tech-hack2026#overview).
+
+<p align="center">
+  <a href="https://youtu.be/PvCbLn0GiEk" title="Демонстрация LocalScript">
+    <img src="https://img.youtube.com/vi/PvCbLn0GiEk/maxresdefault.jpg" alt="Превью: демонстрация LocalScript на YouTube" width="720">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/PvCbLn0GiEk"><strong>Смотреть демонстрацию</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/KKDevs_LocalScript.pdf"><strong>Презентация (PDF)</strong></a>
+</p>
+
 > 100% local · No external AI APIs · qwen3.5:9b via Ollama · 13-agent pipeline
 
 ## Quick Start (one command)
@@ -103,8 +117,8 @@ curl http://localhost:8080/health
 │  127.0.0.1:8080 (REST API) · 127.0.0.1:11434 (Ollama)          │
 │                                                                │
 │  ┌──────────┐  ┌────────────────────────────┐                  │
-│  │ REST API │  │       Terminal UI (TUI)     │                 │
-│  │ FastAPI  │  │       Textual + Rich        │                 │
+│  │ REST API │  │       Terminal UI (TUI)    │                  │
+│  │ FastAPI  │  │       Textual + Rich       │                  │
 │  └────┬─────┘  └────────────┬───────────────┘                  │
 │       │                     │ HTTP / WebSocket                 │
 │       └─────────────────────┘                                  │
